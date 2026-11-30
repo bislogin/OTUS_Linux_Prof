@@ -174,3 +174,148 @@ root@ubuntu:~#
 
 ### RAS на базе OpenVPN 
 
+#### Настройка сервера:
+Устанавливаем необходимые пакеты   
+
+```
+root@ubuntu:~# apt update
+root@ubuntu:~# apt install openvpn easy-rsa
+
+```
+
+Переходим в директорию /etc/openvpn и инициализируем PKI
+```
+root@ubuntu:~# cd /etc/openvpn
+root@ubuntu:/etc/openvpn# /usr/share/easy-rsa/easyrsa init-pki
+
+WARNING!!!
+
+You are about to remove the EASYRSA_PKI at:
+* /etc/openvpn/pki
+
+and initialize a fresh PKI here.
+
+Type the word 'yes' to continue, or any other input to abort.
+  Confirm removal: yes
+
+
+Notice
+------
+'init-pki' complete; you may now create a CA or requests.
+
+Your newly created PKI dir is:
+* /etc/openvpn/pki
+
+Using Easy-RSA configuration:
+* undefined
+```
+
+Генерируем необходимые ключи и сертификаты для сервера
+```
+echo 'rasvpn' | /usr/share/easy-rsa/easyrsa gen-req server nopass
+echo 'yes' | /usr/share/easy-rsa/easyrsa sign-req server server 
+/usr/share/easy-rsa/easyrsa gen-dh
+```
+
+Генерируем необходимые ключи и сертификаты для клиента
+```
+echo 'client' | /usr/share/easy-rsa/easyrsa gen-req client nopass
+echo 'yes' | /usr/share/easy-rsa/easyrsa sign-req client client
+
+```
+
+Создаем конфигурационный файл сервера
+```
+nano /etc/openvpn/server.conf
+
+port 1207
+proto udp
+dev tun
+ca /etc/openvpn/pki/ca.crt
+cert /etc/openvpn/pki/issued/server.crt
+key /etc/openvpn/pki/private/server.key
+dh /etc/openvpn/pki/dh.pem
+server 10.10.10.0 255.255.255.0
+ifconfig-pool-persist ipp.txt
+client-to-client
+client-config-dir /etc/openvpn/client
+keepalive 10 120
+comp-lzo
+persist-key
+persist-tun
+status /var/log/openvpn-status.log
+log /var/log/openvpn.log
+verb 3
+topology subnet
+```
+
+Запускаем сервис (при необходимости создать файл юнита как в задании 1)
+```
+root@ubuntu:/etc/openvpn# systemctl start openvpn@server
+root@ubuntu:/etc/openvpn# systemctl enable openvpn@server
+```
+
+#### На хост-машине: 
+
+Необходимо создать файл client.conf со следующим содержимым:
+```
+dev tun
+proto udp
+remote 10.0.10.1 1207 
+client
+resolv-retry infinite
+remote-cert-tls server
+ca ./ca.crt
+cert ./client.crt
+key ./client.key
+route 10.10.10.1 255.255.255.252
+persist-key
+persist-tun
+comp-lzo
+verb 3
+```
+
+Скопировать в одну директорию с client.conf файлы с сервера:     	   
+```
+/etc/openvpn/pki/ca.crt 
+/etc/openvpn/pki/issued/client.crt 
+/etc/openvpn/pki/private/client.key
+```
+
+Далее можно проверить подключение с помощью:
+```
+root@ubuntu:~# openvpn --config client.conf --daemon
+```
+
+Проверим:
+```
+root@ubuntu:~# ip a show tun0
+16: tun0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc pfifo_fast state UNKNOWN group default qlen 500
+    link/none 
+    inet 10.10.10.4/24 brd 10.10.10.255 scope global tun0
+       valid_lft forever preferred_lft forever
+    inet6 fe80::22ad:b579:3d36:2f7e/64 scope link stable-privacy 
+       valid_lft forever preferred_lft forever
+root@ubuntu:~# ip r
+default via 172.20.1.1 dev ens3 proto static 
+10.0.10.0/30 dev ens4 proto kernel scope link src 10.0.10.2 
+10.0.11.0/30 dev ens5 proto kernel scope link src 10.0.11.2 
+10.0.12.0/30 nhid 34 proto ospf metric 20 
+        nexthop via 10.0.10.1 dev ens4 weight 1 
+        nexthop via 10.0.11.1 dev ens5 weight 1 
+10.10.10.0/24 dev tun0 proto kernel scope link src 10.10.10.4 
+172.20.1.0/24 dev ens3 proto kernel scope link src 172.20.1.50 
+192.168.10.0/24 nhid 30 via 10.0.10.1 dev ens4 proto ospf metric 20 
+192.168.20.0/24 dev dummy0 proto kernel scope link src 192.168.20.1 
+192.168.30.0/24 nhid 35 via 10.0.11.1 dev ens5 proto ospf metric 20 
+root@ubuntu:~# ping -c 4 10.10.10.1
+PING 10.10.10.1 (10.10.10.1) 56(84) bytes of data.
+64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=1.94 ms
+64 bytes from 10.10.10.1: icmp_seq=2 ttl=64 time=1.63 ms
+64 bytes from 10.10.10.1: icmp_seq=3 ttl=64 time=1.76 ms
+64 bytes from 10.10.10.1: icmp_seq=4 ttl=64 time=1.72 ms
+
+--- 10.10.10.1 ping statistics ---
+4 packets transmitted, 4 received, 0% packet loss, time 3005ms
+rtt min/avg/max/mdev = 1.631/1.761/1.942/0.113 ms
+```
