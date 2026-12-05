@@ -1,0 +1,7 @@
+$TTL 3600
+$ORIGIN newdns.lab.
+@ IN SOA ns01.dns.lab. root.dns.lab. ( 2711201410 3600 600 86400 600 )
+@ IN NS ns01.dns.lab.
+@ IN NS ns02.dns.lab.
+www IN A 172.20.1.60
+www IN A 172.20.2.10
